@@ -53,7 +53,7 @@ Pegasus Zero-Day Research Lab adalah *front-end cinematic* yang meniru lingkunga
 
 
 ## 🖥️ Visualization Architecture
-
+```
 ┌─────────────────────────────────────────────────────────┐
 │                   STARTUP OVERLAY                       │
 │  (ASCII boot screen + progress bar)                    │
@@ -72,7 +72,7 @@ Pegasus Zero-Day Research Lab adalah *front-end cinematic* yang meniru lingkunga
 ├───────────┴────────────────────────────────────────────┤
 │                 ALERT TICKER (simulated alerts)        │
 └────────────────────────────────────────────────────────┘
-
+```
 ## ⚠️ Ethical-Use Disclaimer
 
 Proyek ini dibuat semata-mata untuk tujuan edukasi dan visualisasi antarmuka keamanan siber.
