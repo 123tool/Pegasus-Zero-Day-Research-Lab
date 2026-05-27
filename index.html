@@ -1,0 +1,1487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PEGASUS ZERO-DAY RESEARCH LAB — CLASSIFIED</title>
+    <style>
+        :root {
+            --bg-primary: #0a0a0c;
+            --bg-secondary: #0d0d12;
+            --bg-tertiary: #111118;
+            --bg-panel: #0f0f16;
+            --border-subtle: #1a1a24;
+            --border-active: #2a1a1a;
+            --text-primary: #c8c8d0;
+            --text-secondary: #8888a0;
+            --text-muted: #5a5a70;
+            --accent-red: #c0392b;
+            --accent-red-glow: #e74c3c;
+            --accent-blue: #1a5c8a;
+            --accent-blue-glow: #2980b9;
+            --accent-teal: #0d7377;
+            --terminal-green: #3a8a5c;
+            --terminal-green-glow: #4ecb71;
+            --alert-amber: #b8860b;
+            --alert-amber-glow: #d4a017;
+            --glass-bg: rgba(16, 16, 24, 0.75);
+            --glass-border: rgba(40, 30, 30, 0.5);
+            --glass-highlight: rgba(255, 255, 255, 0.03);
+            --shadow-deep: 0 8px 40px rgba(0, 0, 0, 0.6);
+            --shadow-panel: 0 4px 20px rgba(0, 0, 0, 0.5);
+            --font-mono: 'SF Mono', 'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+            --font-sans: 'Inter', 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
+            --scanline-opacity: 0.04;
+            --crt-flicker: none;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        html,
+        body {
+            width: 100%;
+            height: 100%;
+            background: var(--bg-primary);
+            font-family: var(--font-sans);
+            color: var(--text-primary);
+            overflow: hidden;
+            user-select: none;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* CRT SCANLINE OVERLAY */
+        body::after {
+            content: '';
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 9999;
+            background: repeating-linear-gradient(0deg,
+                    transparent,
+                    transparent 2px,
+                    rgba(0, 0, 0, var(--scanline-opacity)) 2px,
+                    rgba(0, 0, 0, var(--scanline-opacity)) 4px);
+            animation: crtFlicker 0.15s infinite;
+        }
+        @keyframes crtFlicker {
+            0%,
+            99.5% {
+                opacity: 0.92;
+            }
+            99.6%,
+            100% {
+                opacity: 0.3;
+            }
+        }
+
+        /* ENCRYPTED STARTUP OVERLAY */
+        #startup-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 10000;
+            background: #000;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-family: var(--font-mono);
+            color: var(--terminal-green-glow);
+            transition: opacity 0.8s ease, visibility 0.8s ease;
+        }
+        #startup-overlay.hidden {
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
+        }
+        #startup-ascii {
+            font-size: 10px;
+            line-height: 1.2;
+            text-align: center;
+            white-space: pre;
+            color: #4ecb71;
+            text-shadow: 0 0 20px #4ecb71, 0 0 60px #3a8a5c;
+            margin-bottom: 30px;
+            animation: asciiPulse 2s ease-in-out infinite;
+        }
+        @keyframes asciiPulse {
+            0%,
+            100% {
+                text-shadow: 0 0 20px #4ecb71, 0 0 60px #3a8a5c;
+            }
+            50% {
+                text-shadow: 0 0 35px #4ecb71, 0 0 90px #3a8a5c, 0 0 120px #2d6b4a;
+            }
+        }
+        #startup-progress {
+            width: 340px;
+            height: 2px;
+            background: #1a1a1a;
+            border-radius: 1px;
+            overflow: hidden;
+            margin-top: 20px;
+        }
+        #startup-progress-bar {
+            height: 100%;
+            background: var(--terminal-green-glow);
+            width: 0%;
+            transition: width 0.3s ease;
+            box-shadow: 0 0 12px var(--terminal-green-glow);
+        }
+        #startup-status {
+            margin-top: 12px;
+            font-size: 11px;
+            letter-spacing: 2px;
+            color: #6a9a7a;
+            text-transform: uppercase;
+        }
+
+        /* MAIN LAYOUT */
+        #app-container {
+            display: flex;
+            width: 100%;
+            height: 100vh;
+            position: relative;
+            z-index: 1;
+        }
+
+        /* SIDEBAR */
+        #sidebar {
+            width: 220px;
+            min-width: 220px;
+            background: var(--bg-secondary);
+            border-right: 1px solid var(--border-subtle);
+            display: flex;
+            flex-direction: column;
+            padding: 16px 0;
+            z-index: 10;
+            box-shadow: 2px 0 30px rgba(0, 0, 0, 0.5);
+        }
+        #sidebar-logo {
+            padding: 0 16px 20px;
+            border-bottom: 1px solid var(--border-subtle);
+            margin-bottom: 12px;
+            text-align: center;
+        }
+        #sidebar-logo .logo-icon {
+            font-size: 28px;
+            color: var(--accent-red-glow);
+            text-shadow: 0 0 20px rgba(231, 76, 60, 0.6);
+            display: block;
+        }
+        #sidebar-logo .logo-text {
+            font-family: var(--font-mono);
+            font-size: 10px;
+            letter-spacing: 3px;
+            color: var(--text-secondary);
+            margin-top: 4px;
+            text-transform: uppercase;
+        }
+        #sidebar-logo .logo-sub {
+            font-size: 8px;
+            letter-spacing: 2px;
+            color: var(--accent-red);
+            text-transform: uppercase;
+            margin-top: 2px;
+        }
+        .nav-section {
+            padding: 6px 16px;
+            font-size: 9px;
+            letter-spacing: 2px;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            margin-top: 8px;
+        }
+        .nav-item {
+            padding: 10px 16px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 12px;
+            letter-spacing: 0.5px;
+            color: var(--text-secondary);
+            transition: all 0.25s ease;
+            border-left: 2px solid transparent;
+            font-family: var(--font-sans);
+            position: relative;
+        }
+        .nav-item:hover {
+            background: rgba(255, 255, 255, 0.02);
+            color: var(--text-primary);
+            border-left-color: var(--accent-red);
+        }
+        .nav-item.active {
+            background: rgba(192, 57, 43, 0.08);
+            color: #e0c0c0;
+            border-left-color: var(--accent-red-glow);
+            box-shadow: inset 0 0 30px rgba(192, 57, 43, 0.05);
+        }
+        .nav-item .nav-icon {
+            width: 18px;
+            text-align: center;
+            font-size: 14px;
+            opacity: 0.7;
+        }
+        .nav-item .nav-badge {
+            margin-left: auto;
+            font-size: 9px;
+            padding: 2px 7px;
+            border-radius: 3px;
+            background: rgba(192, 57, 43, 0.3);
+            color: #e0a0a0;
+            letter-spacing: 1px;
+        }
+        #sidebar-footer {
+            margin-top: auto;
+            padding: 16px;
+            border-top: 1px solid var(--border-subtle);
+            font-size: 9px;
+            color: var(--text-muted);
+            text-align: center;
+            letter-spacing: 1px;
+        }
+        #sidebar-footer .status-dot {
+            display: inline-block;
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #4ecb71;
+            box-shadow: 0 0 8px #4ecb71;
+            margin-right: 4px;
+            animation: statusPulse 2s infinite;
+        }
+        @keyframes statusPulse {
+            0%,
+            100% {
+                box-shadow: 0 0 8px #4ecb71;
+            }
+            50% {
+                box-shadow: 0 0 18px #4ecb71, 0 0 30px #3a8a5c;
+            }
+        }
+
+        /* MAIN CONTENT AREA */
+        #main-content {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            background: var(--bg-primary);
+        }
+
+        /* TOP BAR */
+        #top-bar {
+            height: 44px;
+            min-height: 44px;
+            background: var(--bg-tertiary);
+            border-bottom: 1px solid var(--border-subtle);
+            display: flex;
+            align-items: center;
+            padding: 0 20px;
+            gap: 16px;
+            z-index: 5;
+        }
+        #top-bar .top-tab {
+            font-size: 11px;
+            letter-spacing: 1px;
+            color: var(--text-muted);
+            cursor: pointer;
+            padding: 8px 14px;
+            border-radius: 3px;
+            transition: all 0.2s;
+            text-transform: uppercase;
+            font-family: var(--font-mono);
+            position: relative;
+        }
+        #top-bar .top-tab:hover {
+            color: var(--text-primary);
+            background: rgba(255, 255, 255, 0.02);
+        }
+        #top-bar .top-tab.active {
+            color: #e0c0c0;
+            background: rgba(192, 57, 43, 0.1);
+            box-shadow: 0 1px 0 var(--accent-red) inset;
+        }
+        #top-bar .top-tab .tab-alert {
+            display: inline-block;
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--accent-red-glow);
+            margin-left: 6px;
+            animation: alertBlink 1s infinite;
+        }
+        @keyframes alertBlink {
+            0%,
+            100% {
+                opacity: 1;
+                box-shadow: 0 0 6px var(--accent-red-glow);
+            }
+            50% {
+                opacity: 0.3;
+                box-shadow: 0 0 2px var(--accent-red-glow);
+            }
+        }
+        #top-bar .top-actions {
+            margin-left: auto;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+        #top-bar .top-btn {
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-secondary);
+            padding: 5px 12px;
+            border-radius: 3px;
+            font-size: 10px;
+            cursor: pointer;
+            letter-spacing: 1px;
+            font-family: var(--font-mono);
+            transition: all 0.2s;
+        }
+        #top-bar .top-btn:hover {
+            border-color: var(--accent-red);
+            color: #e0c0c0;
+            box-shadow: 0 0 12px rgba(192, 57, 43, 0.2);
+        }
+        #top-bar .clock {
+            font-family: var(--font-mono);
+            font-size: 11px;
+            color: var(--text-muted);
+            letter-spacing: 1px;
+        }
+
+        /* WORKSPACE */
+        #workspace {
+            flex: 1;
+            display: grid;
+            grid-template-columns: 1fr 1fr 1fr;
+            grid-template-rows: 1fr 1fr;
+            gap: 10px;
+            padding: 10px;
+            overflow-y: auto;
+            overflow-x: hidden;
+        }
+        @media (max-width: 1400px) {
+            #workspace {
+                grid-template-columns: 1fr 1fr;
+                grid-template-rows: auto;
+            }
+        }
+        @media (max-width: 900px) {
+            #workspace {
+                grid-template-columns: 1fr;
+                grid-template-rows: auto;
+            }
+            #sidebar {
+                width: 60px;
+                min-width: 60px;
+            }
+            #sidebar .nav-item span:not(.nav-icon) {
+                display: none;
+            }
+            #sidebar .nav-section {
+                display: none;
+            }
+            #sidebar-logo .logo-text,
+            #sidebar-logo .logo-sub {
+                display: none;
+            }
+        }
+
+        /* PANELS */
+        .panel {
+            background: var(--glass-bg);
+            border: 1px solid var(--glass-border);
+            border-radius: 6px;
+            padding: 14px;
+            position: relative;
+            overflow: hidden;
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            box-shadow: var(--shadow-panel);
+            display: flex;
+            flex-direction: column;
+            transition: all 0.3s ease;
+        }
+        .panel:hover {
+            border-color: rgba(50, 35, 35, 0.7);
+            box-shadow: 0 6px 28px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(192, 57, 43, 0.08);
+        }
+        .panel-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 10px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid var(--border-subtle);
+        }
+        .panel-title {
+            font-size: 10px;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            color: var(--text-secondary);
+            font-family: var(--font-mono);
+        }
+        .panel-title .dot {
+            display: inline-block;
+            width: 5px;
+            height: 5px;
+            border-radius: 50%;
+            margin-right: 6px;
+            background: var(--accent-red-glow);
+            box-shadow: 0 0 8px var(--accent-red-glow);
+        }
+        .panel-badge {
+            font-size: 9px;
+            letter-spacing: 1px;
+            padding: 3px 8px;
+            border-radius: 3px;
+            font-family: var(--font-mono);
+        }
+        .badge-critical {
+            background: rgba(192, 57, 43, 0.25);
+            color: #e0a0a0;
+            border: 1px solid rgba(192, 57, 43, 0.4);
+        }
+        .badge-active {
+            background: rgba(41, 128, 185, 0.2);
+            color: #8ab8d8;
+            border: 1px solid rgba(41, 128, 185, 0.35);
+        }
+        .badge-monitoring {
+            background: rgba(78, 203, 113, 0.15);
+            color: #7ccf8a;
+            border: 1px solid rgba(78, 203, 113, 0.3);
+        }
+        .panel-body {
+            flex: 1;
+            font-size: 11px;
+            overflow-y: auto;
+            color: var(--text-secondary);
+            font-family: var(--font-mono);
+            line-height: 1.6;
+        }
+        .panel-body::-webkit-scrollbar {
+            width: 3px;
+        }
+        .panel-body::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        .panel-body::-webkit-scrollbar-thumb {
+            background: #2a2a35;
+            border-radius: 2px;
+        }
+
+        /* CANVAS CONTAINERS */
+        .canvas-container {
+            flex: 1;
+            position: relative;
+            min-height: 140px;
+            border-radius: 4px;
+            overflow: hidden;
+            background: rgba(0, 0, 0, 0.3);
+        }
+        .canvas-container canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        /* TERMINAL PANEL - SPANS FULL WIDTH IN BOTTOM */
+        .panel.terminal-panel {
+            grid-column: 1 / -1;
+            min-height: 200px;
+            max-height: 300px;
+            background: rgba(2, 4, 6, 0.9);
+            border-color: #1a2a1a;
+        }
+        .terminal-panel .panel-body {
+            font-family: var(--font-mono);
+            font-size: 11px;
+            color: var(--terminal-green-glow);
+            text-shadow: 0 0 2px rgba(78, 203, 113, 0.5);
+            background: rgba(0, 0, 0, 0.5);
+            padding: 8px;
+            border-radius: 3px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+        .terminal-input-line {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .terminal-prompt {
+            color: #4ecb71;
+            font-weight: bold;
+            white-space: nowrap;
+        }
+        #terminal-input {
+            flex: 1;
+            background: transparent;
+            border: none;
+            color: var(--terminal-green-glow);
+            font-family: var(--font-mono);
+            font-size: 11px;
+            outline: none;
+            caret-color: #4ecb71;
+        }
+        #terminal-input::placeholder {
+            color: #2a5a3a;
+        }
+
+        /* ALERT TICKER */
+        #alert-ticker {
+            position: fixed;
+            bottom: 0;
+            left: 220px;
+            right: 0;
+            height: 22px;
+            background: rgba(192, 57, 43, 0.08);
+            border-top: 1px solid rgba(192, 57, 43, 0.25);
+            z-index: 20;
+            display: flex;
+            align-items: center;
+            padding: 0 12px;
+            font-family: var(--font-mono);
+            font-size: 10px;
+            letter-spacing: 1px;
+            overflow: hidden;
+            color: #d09090;
+        }
+        #alert-ticker .ticker-label {
+            background: rgba(192, 57, 43, 0.4);
+            padding: 2px 8px;
+            border-radius: 2px;
+            margin-right: 10px;
+            font-weight: bold;
+            letter-spacing: 2px;
+            font-size: 9px;
+            white-space: nowrap;
+            animation: alertBlink 1.5s infinite;
+        }
+        #alert-ticker .ticker-text {
+            white-space: nowrap;
+            animation: tickerScroll 25s linear infinite;
+        }
+        @keyframes tickerScroll {
+            0% {
+                transform: translateX(100%);
+            }
+            100% {
+                transform: translateX(-180%);
+            }
+        }
+
+        /* TELEMETRY ROW */
+        .telemetry-row {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin-bottom: 6px;
+        }
+        .telemetry-chip {
+            font-size: 9px;
+            padding: 4px 10px;
+            border-radius: 2px;
+            font-family: var(--font-mono);
+            letter-spacing: 1px;
+            border: 1px solid var(--border-subtle);
+            background: rgba(0, 0, 0, 0.3);
+            color: var(--text-muted);
+            white-space: nowrap;
+        }
+        .telemetry-chip .val {
+            color: var(--terminal-green-glow);
+            font-weight: bold;
+        }
+        .telemetry-chip.warn .val {
+            color: var(--alert-amber-glow);
+        }
+        .telemetry-chip.crit .val {
+            color: var(--accent-red-glow);
+        }
+
+        /* GLITCH EFFECT */
+        .glitch-subtle {
+            animation: subtleGlitch 8s infinite;
+        }
+        @keyframes subtleGlitch {
+            0%,
+            94%,
+            96%,
+            100% {
+                transform: translate(0);
+            }
+            95% {
+                transform: translate(-1px, 1px);
+            }
+            97% {
+                transform: translate(1px, -1px);
+            }
+        }
+
+        /* LOG LIST */
+        .log-list {
+            list-style: none;
+            font-size: 10px;
+            line-height: 1.8;
+        }
+        .log-list li {
+            padding: 2px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.02);
+            display: flex;
+            gap: 8px;
+        }
+        .log-time {
+            color: var(--text-muted);
+            white-space: nowrap;
+            min-width: 55px;
+        }
+        .log-msg {
+            color: var(--text-secondary);
+        }
+        .log-msg.warn {
+            color: var(--alert-amber-glow);
+        }
+        .log-msg.crit {
+            color: var(--accent-red-glow);
+        }
+
+        /* RESPONSIVE */
+        @media (max-width: 768px) {
+            #sidebar {
+                width: 48px;
+                min-width: 48px;
+                padding: 8px 0;
+            }
+            #sidebar .nav-item {
+                padding: 8px 10px;
+                font-size: 10px;
+                gap: 4px;
+            }
+            #sidebar-logo {
+                padding: 0 6px 12px;
+            }
+            #sidebar-logo .logo-icon {
+                font-size: 20px;
+            }
+            #alert-ticker {
+                left: 48px;
+            }
+            #workspace {
+                grid-template-columns: 1fr;
+                gap: 6px;
+                padding: 6px;
+            }
+            .panel {
+                padding: 10px;
+            }
+            .panel-title {
+                font-size: 9px;
+                letter-spacing: 1px;
+            }
+            #top-bar {
+                padding: 0 10px;
+                gap: 8px;
+            }
+            #top-bar .top-tab {
+                font-size: 9px;
+                padding: 6px 8px;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- ============ ENCRYPTED STARTUP SEQUENCE ============ -->
+    <div id="startup-overlay">
+        <div id="startup-ascii">
+            ██████╗ ███████╗ ██████╗  █████╗ ███████╗██╗   ██╗███████╗
+            ██╔══██╗██╔════╝██╔════╝ ██╔══██╗██╔════╝██║   ██║██╔════╝
+            ██████╔╝█████╗  ██║  ███╗███████║███████╗██║   ██║███████╗
+            ██╔═══╝ ██╔══╝  ██║   ██║██╔══██║╚════██║██║   ██║╚════██║
+            ██║     ███████╗╚██████╔╝██║  ██║███████║╚██████╔╝███████║
+            ╚═╝     ╚══════╝ ╚═════╝ ╚═╝  ╚═╝╚══════╝ ╚═════╝ ╚══════╝
+            ╔══════════════════════════════════════════════════════════╗
+            ║     ZERO-DAY RESEARCH LABORATORY — CLASSIFIED ACCESS      ║
+            ║         VULNERABILITY ANALYSIS & THREAT RESEARCH           ║
+            ║            SECURE DEFENSIVE RESEARCH PLATFORM              ║
+            ╚══════════════════════════════════════════════════════════╝
+            >> ENCRYPTED CHANNEL ESTABLISHED
+            >> CLASSIFICATION: TOP SECRET // RESEARCH ONLY
+            >> ALL TELEMETRY: SIMULATED // DUMMY DATA
+        </div>
+        <div id="startup-progress"><div id="startup-progress-bar"></div></div>
+        <div id="startup-status">INITIALIZING SECURE ENVIRONMENT...</div>
+    </div>
+
+    <!-- ============ MAIN APPLICATION ============ -->
+    <div id="app-container">
+        <!-- SIDEBAR -->
+        <nav id="sidebar">
+            <div id="sidebar-logo">
+                <span class="logo-icon">⬡</span>
+                <div class="logo-text">PEGASUS LAB</div>
+                <div class="logo-sub">Zero-Day Research</div>
+            </div>
+            <div class="nav-section">Research Modules</div>
+            <div class="nav-item active" data-panel="dashboard">
+                <span class="nav-icon">◈</span> Dashboard
+                <span class="nav-badge">LIVE</span>
+            </div>
+            <div class="nav-item" data-panel="vulnerability">
+                <span class="nav-icon">◇</span> Vuln Research
+            </div>
+            <div class="nav-item" data-panel="sandbox">
+                <span class="nav-icon">⎔</span> Sandbox
+                <span class="nav-badge">3 ACTIVE</span>
+            </div>
+            <div class="nav-item" data-panel="reverse">
+                <span class="nav-icon">⬢</span> RE Workspace
+            </div>
+            <div class="nav-item" data-panel="threatintel">
+                <span class="nav-icon">◎</span> Threat Intel
+            </div>
+            <div class="nav-item" data-panel="forensic">
+                <span class="nav-icon">◫</span> Forensics
+            </div>
+            <div class="nav-section">Analysis Tools</div>
+            <div class="nav-item" data-panel="ioc">
+                <span class="nav-icon">⊡</span> IOC Manager
+            </div>
+            <div class="nav-item" data-panel="binary">
+                <span class="nav-icon">▣</span> Binary Analysis
+            </div>
+            <div class="nav-item" data-panel="ai">
+                <span class="nav-icon">◉</span> AI Analysis
+            </div>
+            <div id="sidebar-footer">
+                <span class="status-dot"></span> SECURE LINK ACTIVE<br>
+                <small>NODE: ZDR-ALPHA-07</small>
+            </div>
+        </nav>
+
+        <!-- MAIN CONTENT -->
+        <div id="main-content">
+            <!-- TOP BAR -->
+            <div id="top-bar">
+                <div class="top-tab active">◈ Research Lab</div>
+                <div class="top-tab">Terminal <span class="tab-alert"></span></div>
+                <div class="top-tab">Sandbox</div>
+                <div class="top-tab">Telemetry</div>
+                <div class="top-tab">AI Analysis</div>
+                <div class="top-actions">
+                    <span class="clock" id="live-clock">--</span>
+                    <button class="top-btn" onclick="refreshTelemetry()">⟳ REFRESH</button>
+                    <button class="top-btn" onclick="toggleFullscreen()">⛶ FULL</button>
+                </div>
+            </div>
+
+            <!-- WORKSPACE GRID -->
+            <div id="workspace">
+                <!-- VULNERABILITY RESEARCH DASHBOARD -->
+                <div class="panel glitch-subtle" id="panel-vuln">
+                    <div class="panel-header">
+                        <span class="panel-title"><span class="dot"></span>Vulnerability Research</span>
+                        <span class="panel-badge badge-critical">CRITICAL</span>
+                    </div>
+                    <div class="panel-body">
+                        <div class="telemetry-row">
+                            <span class="telemetry-chip crit">CVE-2026-XXXX <span class="val">9.8</span></span>
+                            <span class="telemetry-chip warn">ZDI-CAN-4XX2 <span class="val">8.4</span></span>
+                            <span class="telemetry-chip">EXPLOIT-CHAIN <span class="val">3 STAGE</span></span>
+                        </div>
+                        <ul class="log-list">
+                            <li><span class="log-time">04:22:17</span><span class="log-msg crit">[CRIT] Zero-day kernel vuln detected — CVE-2026-XXXX (simulated)</span></li>
+                            <li><span class="log-time">04:18:03</span><span class="log-msg warn">[HIGH] Memory corruption in sandboxed process — dummy payload</span></li>
+                            <li><span class="log-time">04:11:49</span><span class="log-msg">[INFO] Attack surface analysis: 247 vectors mapped</span></li>
+                            <li><span class="log-time">03:58:22</span><span class="log-msg">[INFO] Fuzzing engine: 1.2M test cases completed</span></li>
+                            <li><span class="log-time">03:42:11</span><span class="log-msg warn">[HIGH] Heap overflow pattern identified (simulation)</span></li>
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- THREAT INTELLIGENCE -->
+                <div class="panel glitch-subtle" id="panel-threat">
+                    <div class="panel-header">
+                        <span class="panel-title"><span class="dot"></span>Threat Intelligence</span>
+                        <span class="panel-badge badge-active">ACTIVE</span>
+                    </div>
+                    <div class="panel-body">
+                        <div class="telemetry-row">
+                            <span class="telemetry-chip">ACTOR <span class="val">APT-XX9</span></span>
+                            <span class="telemetry-chip warn">CONFIDENCE <span class="val">87%</span></span>
+                            <span class="telemetry-chip">IOC COUNT <span class="val">1,247</span></span>
+                        </div>
+                        <ul class="log-list">
+                            <li><span class="log-time">04:25:01</span><span class="log-msg">[INTEL] New threat actor fingerprint correlated</span></li>
+                            <li><span class="log-time">04:19:33</span><span class="log-msg warn">[ALERT] Infrastructure anomaly — 3 nodes flagged</span></li>
+                            <li><span class="log-time">04:08:15</span><span class="log-msg">[INFO] IOC correlation matrix updated</span></li>
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- SANDBOX SIMULATION -->
+                <div class="panel" id="panel-sandbox">
+                    <div class="panel-header">
+                        <span class="panel-title"><span class="dot"></span>Sandbox Simulation</span>
+                        <span class="panel-badge badge-monitoring">3 ACTIVE</span>
+                    </div>
+                    <div class="canvas-container" id="sandbox-canvas-container">
+                        <canvas id="sandboxCanvas"></canvas>
+                    </div>
+                </div>
+
+                <!-- RADAR / TACTICAL -->
+                <div class="panel" id="panel-radar">
+                    <div class="panel-header">
+                        <span class="panel-title"><span class="dot"></span>Tactical Radar — Node Monitor</span>
+                            <span class="panel-badge badge-monitoring">SWEEPING</span></div>
+                    </div>
+                    <div class="canvas-container" id="radar-canvas-container">
+                        <canvas id="radarCanvas"></canvas>
+                    </div>
+                </div>
+
+                <!-- TELEMETRY CHART -->
+                <div class="panel" id="panel-telemetry">
+                    <div class="panel-header">
+                        <span class="panel-title"><span class="dot"></span>Realtime Telemetry</span>
+                        <span class="panel-badge badge-active">LIVE</span>
+                    </div>
+                    <div class="canvas-container" id="telemetry-canvas-container">
+                        <canvas id="telemetryCanvas"></canvas>
+                    </div>
+                </div>
+
+                <!-- AI ANALYSIS WIDGET -->
+                <div class="panel" id="panel-ai">
+                    <div class="panel-header">
+                        <span class="panel-title"><span class="dot"></span>AI-Assisted Analysis</span>
+                        <span class="panel-badge badge-active">PROCESSING</span>
+                    </div>
+                    <div class="panel-body">
+                        <div class="telemetry-row">
+                            <span class="telemetry-chip">MODEL <span class="val">ZDR-NN-7B</span></span>
+                            <span class="telemetry-chip">CONFIDENCE <span class="val">94.3%</span></span>
+                        </div>
+                        <ul class="log-list">
+                            <li><span class="log-time">04:26:44</span><span class="log-msg">[AI] Exploit chain reconstruction: 3-stage RCE (simulated)</span></li>
+                            <li><span class="log-time">04:22:10</span><span class="log-msg">[AI] Malware family classification: RANSOM-X9 variant</span></li>
+                            <li><span class="log-time">04:15:37</span><span class="log-msg warn">[AI] Behavioral anomaly score: 0.92 — escalated</span></li>
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- TERMINAL PANEL -->
+                <div class="panel terminal-panel" id="panel-terminal">
+                    <div class="panel-header">
+                        <span class="panel-title"><span class="dot"></span>Research Terminal — SECURE SHELL</span>
+                        <span style="font-size:9px;color:var(--text-muted);">SESSION: ZDR-TERM-01</span>
+                    </div>
+                    <div class="panel-body" id="terminal-output">
+                        <div style="color:#4ecb71;">╔══════════════════════════════════════════════════╗</div>
+                        <div style="color:#4ecb71;">║  PEGASUS ZERO-DAY RESEARCH LAB TERMINAL v3.7    ║</div>
+                        <div style="color:#4ecb71;">║  CLASSIFIED — EDUCATIONAL SIMULATION ONLY       ║</div>
+                        <div style="color:#4ecb71;">║  All telemetry: DUMMY DATA — No real exploits   ║</div>
+                        <div style="color:#4ecb71;">╚══════════════════════════════════════════════════╝</div>
+                        <div style="color:#6a9a7a;">Type 'help' for available simulation commands.</div>
+                        <div style="color:#6a9a7a;">──────────────────────────────────────────────────</div>
+                        <div id="terminal-history"></div>
+                        <div class="terminal-input-line">
+                            <span class="terminal-prompt">analyst@pegasus-lab:~$</span>
+                            <input type="text" id="terminal-input" placeholder="enter command..." autofocus>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ALERT TICKER -->
+    <div id="alert-ticker">
+        <span class="ticker-label">⚠ ALERT</span>
+        <span class="ticker-text">
+            [SIMULATED] Zero-day vulnerability CVE-2026-XXXX detected in sandbox environment |
+            Threat actor APT-XX9 fingerprint correlated |
+            IOC database: 1,247 indicators |
+            Exploit chain reconstruction: 78% complete |
+            ALL DATA IS SIMULATED — EDUCATIONAL PURPOSE ONLY |
+            Node ZDR-ALPHA-07 operational |
+            Secure link verified |
+            Memory inspection: nominal |
+        </span>
+    </div>
+
+    <script>
+        // ============================================================
+        // PEGASUS ZERO-DAY RESEARCH LAB — FULL SIMULATION ENGINE
+        // All data is simulated/dummy — Educational cybersecurity UI
+        // ============================================================
+
+        // --- STARTUP SEQUENCE ---
+        (function startupSequence() {
+            const overlay = document.getElementById('startup-overlay');
+            const progressBar = document.getElementById('startup-progress-bar');
+            const statusEl = document.getElementById('startup-status');
+            const statuses = [
+                'INITIALIZING ENCRYPTED CHANNEL...',
+                'VERIFYING SECURE ENCLAVE...',
+                'LOADING RESEARCH MODULES...',
+                'ESTABLISHING THREAT INTEL FEED...',
+                'CALIBRATING TELEMETRY SENSORS...',
+                'SANDBOX ENVIRONMENT READY...',
+                'AI ANALYSIS ENGINE ONLINE...',
+                'SECURE SHELL INITIALIZED...',
+                'CLASSIFIED LAB ACCESS GRANTED...'
+            ];
+            let progress = 0;
+            const interval = setInterval(() => {
+                progress += Math.random() * 18 + 4;
+                if (progress >= 100) {
+                    progress = 100;
+                    clearInterval(interval);
+                    statusEl.textContent = 'ACCESS GRANTED — WELCOME ANALYST';
+                    progressBar.style.width = '100%';
+                    setTimeout(() => {
+                        overlay.classList.add('hidden');
+                        document.getElementById('terminal-input').focus();
+                    }, 600);
+                } else {
+                    progressBar.style.width = progress + '%';
+                    const idx = Math.floor((progress / 100) * statuses.length);
+                    statusEl.textContent = statuses[Math.min(idx, statuses.length - 1)];
+                }
+            }, 180);
+        })();
+
+        // --- LIVE CLOCK ---
+        function updateClock() {
+            const now = new Date();
+            document.getElementById('live-clock').textContent =
+                now.toUTCString().replace('GMT', 'UTC') + ' [ZULU]';
+        }
+        updateClock();
+        setInterval(updateClock, 1000);
+
+        // --- FULLSCREEN TOGGLE ---
+        function toggleFullscreen() {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen().catch(() => {});
+            } else {
+                document.exitFullscreen();
+            }
+        }
+
+        // --- TELEMETRY REFRESH ---
+        function refreshTelemetry() {
+            const chips = document.querySelectorAll('.telemetry-chip .val');
+            chips.forEach(chip => {
+                if (chip.parentElement.classList.contains('crit')) {
+                    chip.textContent = (Math.random() * 2 + 8.5).toFixed(1);
+                } else if (chip.parentElement.classList.contains('warn')) {
+                    chip.textContent = (Math.random() * 3 + 6).toFixed(1);
+                } else if (!isNaN(parseFloat(chip.textContent))) {
+                    const val = parseFloat(chip.textContent);
+                    chip.textContent = (val + (Math.random() - 0.5) * val * 0.1).toFixed(
+                        val % 1 === 0 ? 0 : 1);
+                }
+            });
+            // Flash effect
+            document.getElementById('workspace').style.boxShadow =
+                'inset 0 0 80px rgba(192,57,43,0.08)';
+            setTimeout(() => {
+                document.getElementById('workspace').style.boxShadow = 'none';
+            }, 200);
+        }
+
+        // --- NAVIGATION ---
+        document.querySelectorAll('.nav-item').forEach(item => {
+            item.addEventListener('click', () => {
+                document.querySelectorAll('.nav-item').forEach(i => i.classList.remove(
+                    'active'));
+                item.classList.add('active');
+                // Subtle panel highlight
+                const panelId = 'panel-' + item.dataset.panel;
+                const panel = document.getElementById(panelId);
+                if (panel) {
+                    panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    panel.style.boxShadow = '0 0 40px rgba(192,57,43,0.25)';
+                    setTimeout(() => { panel.style.boxShadow = ''; }, 600);
+                }
+            });
+        });
+
+        // --- TERMINAL SIMULATION ---
+        const terminalHistory = document.getElementById('terminal-history');
+        const terminalInput = document.getElementById('terminal-input');
+        const terminalOutput = document.getElementById('terminal-output');
+
+        const simulatedOutputs = {
+            'help': `
+            <span style="color:#8ab8d8;">Available simulation commands:</span>
+            <span style="color:#6a9a7a;">  analyze    — Run vulnerability analysis (simulated)</span>
+            <span style="color:#6a9a7a;">  inspect    — Inspect memory region (dummy data)</span>
+            <span style="color:#6a9a7a;">  sandbox    — View sandbox status</span>
+            <span style="color:#6a9a7a;">  reverse    — Reverse engineering summary</span>
+            <span style="color:#6a9a7a;">  monitor    — Start/stop telemetry monitor</span>
+            <span style="color:#6a9a7a;">  verify     — Verify IOC integrity</span>
+            <span style="color:#6a9a7a;">  correlate  — Run IOC correlation matrix</span>
+            <span style="color:#6a9a7a;">  classify   — Classify malware sample</span>
+            <span style="color:#6a9a7a;">  telemetry  — Display live telemetry snapshot</span>
+            <span style="color:#6a9a7a;">  trace      — Trace attack path (simulated)</span>
+            <span style="color:#6a9a7a;">  decode     — Decode payload stub</span>
+            <span style="color:#6a9a7a;">  investigate — Full investigation workflow</span>
+            <span style="color:#6a9a7a;">  clear      — Clear terminal</span>
+            <span style="color:#5a5a70;">  help       — Show this message</span>`,
+            'analyze': `
+            <span style="color:#8ab8d8;">[ANALYZE] Initiating vulnerability scan...</span>
+            <span style="color:#6a9a7a;">  → Scanning kernel memory regions (simulated)</span>
+            <span style="color:#6a9a7a;">  → Heap analysis: 3 potential corruption sites</span>
+            <span style="color:#d4a017;">  → [!] Use-after-free pattern detected at 0x7FFF3A2B1000 (dummy)</span>
+            <span style="color:#e0a0a0;">  → [CRITICAL] CVE-2026-XXXX — CVSS 9.8 — Remote Code Execution</span>
+            <span style="color:#6a9a7a;">  → Exploit chain feasibility: 78% (simulated assessment)</span>
+            <span style="color:#6a9a7a;">[DONE] Analysis complete. 1 critical, 2 high, 5 medium findings.</span>`,
+            'inspect': `
+            <span style="color:#8ab8d8;">[INSPECT] Memory inspection at 0x7FFF3A2B1000...</span>
+            <span style="color:#4ecb71;">  HEX DUMP (simulated):</span>
+            <span style="color:#6a9a7a;">  0x7FFF3A2B1000: 48 65 6C 6C 6F 00 00 00  FF FF FF FF 00 00 00 00</span>
+            <span style="color:#6a9a7a;">  0x7FFF3A2B1010: DE AD BE EF CA FE BA BE  00 00 00 00 00 00 00 00</span>
+            <span style="color:#d4a017;">  → Stack canary: INTACT | ASLR: ENABLED | DEP: ENABLED</span>
+            <span style="color:#6a9a7a;">[DONE] Memory region mapped. Dummy data displayed.</span>`,
+            'sandbox': `
+            <span style="color:#8ab8d8;">[SANDBOX] Active isolation chambers:</span>
+            <span style="color:#4ecb71;">  Chamber Alpha — SAMPLE-X9A — Running (PID: 48291)</span>
+            <span style="color:#4ecb71;">  Chamber Beta  — SAMPLE-R4F — Running (PID: 48295)</span>
+            <span style="color:#d4a017;">  Chamber Gamma — SAMPLE-T2K — Behavioral analysis (PID: 48301)</span>
+            <span style="color:#6a9a7a;">  → All chambers isolated. Network: SIMULATED ONLY.</span>
+            <span style="color:#6a9a7a;">[DONE] 3 active sandbox instances. No real malware deployed.</span>`,
+            'reverse': `
+            <span style="color:#8ab8d8;">[REVERSE] Binary analysis workspace:</span>
+            <span style="color:#6a9a7a;">  → Target: sample_x9a.bin (SHA256: a1b2c3...dummy...f9e8)</span>
+            <span style="color:#6a9a7a;">  → Architecture: x86-64 | Sections: .text .data .bss .rodata</span>
+            <span style="color:#d4a017;">  → Obfuscation: XOR layer detected (simulated)</span>
+            <span style="color:#6a9a7a;">  → Entry point: 0x401000 | Import table: 47 functions</span>
+            <span style="color:#6a9a7a;">[DONE] Static analysis summary ready. Ghidra project: ZDR-042.</span>`,
+            'monitor': `
+            <span style="color:#8ab8d8;">[MONITOR] Telemetry stream active:</span>
+            <span style="color:#4ecb71;">  ████████░░ CPU: 34% | MEM: 2.1GB | NET: 12KB/s (simulated)</span>
+            <span style="color:#6a9a7a;">  → Node ZDR-ALPHA-07: HEALTHY</span>
+            <span style="color:#6a9a7a;">  → Node ZDR-BETA-03: HEALTHY</span>
+            <span style="color:#d4a017;">  → Node ZDR-GAMMA-12: ELEVATED LATENCY (simulated)</span>
+            <span style="color:#6a9a7a;">[MONITOR] Real-time telemetry active. Press Ctrl+C to stop (sim).</span>`,
+            'verify': `
+            <span style="color:#8ab8d8;">[VERIFY] IOC integrity check:</span>
+            <span style="color:#4ecb71;">  ✓ Hash set A: 847/847 verified</span>
+            <span style="color:#4ecb71;">  ✓ Hash set B: 312/312 verified</span>
+            <span style="color:#d4a017;">  ⚠ Hash set C: 86/88 verified — 2 anomalies (false positive sim)</span>
+            <span style="color:#6a9a7a;">[DONE] IOC database integrity: 99.84%. All data simulated.</span>`,
+            'correlate': `
+            <span style="color:#8ab8d8;">[CORRELATE] Running IOC correlation matrix...</span>
+            <span style="color:#6a9a7a;">  → Cross-referencing 1,247 IOCs across 3 threat feeds</span>
+            <span style="color:#d4a017;">  → High correlation: C2 infrastructure cluster (7 nodes — simulated)</span>
+            <span style="color:#6a9a7a;">  → Pearson coefficient: 0.89 | Confidence: 87%</span>
+            <span style="color:#6a9a7a;">[DONE] Correlation matrix updated. 3 new clusters identified.</span>`,
+            'classify': `
+            <span style="color:#8ab8d8;">[CLASSIFY] Malware family classification:</span>
+            <span style="color:#6a9a7a;">  → Sample: X9A — Family: RANSOMWARE (RANSOM-X9 variant)</span>
+            <span style="color:#6a9a7a;">  → Sample: R4F — Family: INFOSTEALER (REDLINE-X2 variant)</span>
+            <span style="color:#d4a017;">  → Sample: T2K — Family: UNKNOWN (0-day — simulated)</span>
+            <span style="color:#6a9a7a;">[DONE] Classification complete. All samples are simulated stubs.</span>`,
+            'telemetry': `
+            <span style="color:#8ab8d8;">[TELEMETRY] Live snapshot:</span>
+            <span style="color:#4ecb71;">  Timestamp: ${new Date().toISOString()}</span>
+            <span style="color:#6a9a7a;">  Active nodes: 7 | CPU aggregate: 42% | MEM: 8.4GB</span>
+            <span style="color:#6a9a7a;">  Network throughput: 1.4MB/s (simulated)</span>
+            <span style="color:#d4a017;">  Alerts (24h): 3 CRITICAL | 12 HIGH | 47 MEDIUM (dummy)</span>
+            <span style="color:#6a9a7a;">[DONE] All telemetry data is simulated for research visualization.</span>`,
+            'trace': `
+            <span style="color:#8ab8d8;">[TRACE] Attack path reconstruction:</span>
+            <span style="color:#6a9a7a;">  STAGE 1: Initial access — Spear-phishing (simulated)</span>
+            <span style="color:#6a9a7a;">  STAGE 2: Privilege escalation — CVE-2026-XXXX (simulated)</span>
+            <span style="color:#d4a017;">  STAGE 3: Lateral movement — SMB relay (simulated)</span>
+            <span style="color:#e0a0a0;">  STAGE 4: Exfiltration — HTTPS beacon (simulated)</span>
+            <span style="color:#6a9a7a;">[DONE] 4-stage attack chain mapped. All stages simulated.</span>`,
+            'decode': `
+            <span style="color:#8ab8d8;">[DECODE] Payload stub analysis:</span>
+            <span style="color:#4ecb71;">  Encoded: XOR(0x5A) → Decoded stub (dummy):</span>
+            <span style="color:#6a9a7a;">  "This is a simulated payload stub for educational analysis.</span>
+            <span style="color:#6a9a7a;">   No real malicious code is present in this research environment."</span>
+            <span style="color:#6a9a7a;">[DONE] Payload decoded. SHA256 verified as harmless stub.</span>`,
+            'investigate': `
+            <span style="color:#8ab8d8;">[INVESTIGATE] Full workflow initiated:</span>
+            <span style="color:#6a9a7a;">  → Step 1/6: Artifact collection (simulated)</span>
+            <span style="color:#6a9a7a;">  → Step 2/6: Memory forensics (dummy data)</span>
+            <span style="color:#6a9a7a;">  → Step 3/6: Network traffic analysis (simulated pcap)</span>
+            <span style="color:#d4a017;">  → Step 4/6: IOC extraction — 17 indicators found (simulated)</span>
+            <span style="color:#6a9a7a;">  → Step 5/6: Attribution analysis — APT-XX9 (70% confidence)</span>
+            <span style="color:#6a9a7a;">  → Step 6/6: Report generation — Case ZDR-2026-042</span>
+            <span style="color:#4ecb71;">[DONE] Investigation complete. Report saved to case management.</span>`,
+            'clear': '',
+        };
+
+        function executeCommand(cmd) {
+            cmd = cmd.trim().toLowerCase();
+            const cmdDisplay = cmd || ' ';
+            const historyEntry = document.createElement('div');
+            historyEntry.innerHTML =
+                `<span style="color:#4ecb71;">analyst@pegasus-lab:~$</span> <span style="color:#c8c8d0;">${cmdDisplay}</span>`;
+            terminalHistory.appendChild(historyEntry);
+
+            if (simulatedOutputs[cmd]) {
+                const outputEntry = document.createElement('div');
+                outputEntry.innerHTML = simulatedOutputs[cmd];
+                outputEntry.style.marginBottom = '6px';
+                terminalHistory.appendChild(outputEntry);
+                if (cmd === 'clear') {
+                    terminalHistory.innerHTML = '';
+                }
+            } else if (cmd === '') {
+                // do nothing
+            } else {
+                const errEntry = document.createElement('div');
+                errEntry.innerHTML =
+                    `<span style="color:#e0a0a0;">[!] Unknown command: "${cmd}". Type 'help' for available simulation commands.</span>`;
+                errEntry.style.marginBottom = '4px';
+                terminalHistory.appendChild(errEntry);
+            }
+
+            // Auto-scroll terminal
+            terminalOutput.scrollTop = terminalOutput.scrollHeight;
+        }
+
+        terminalInput.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter') {
+                const cmd = terminalInput.value;
+                terminalInput.value = '';
+                executeCommand(cmd);
+            }
+        });
+
+        // Click on terminal panel to focus input
+        document.getElementById('panel-terminal').addEventListener('click', function(e) {
+            if (e.target.tagName !== 'INPUT') {
+                terminalInput.focus();
+            }
+        });
+
+        // --- CANVAS: SANDBOX SIMULATION ---
+        (function() {
+            const canvas = document.getElementById('sandboxCanvas');
+            const container = document.getElementById('sandbox-canvas-container');
+            const ctx = canvas.getContext('2d');
+            let particles = [];
+
+            function resize() {
+                canvas.width = container.clientWidth;
+                canvas.height = container.clientHeight;
+            }
+            resize();
+            window.addEventListener('resize', () => {
+                resize();
+                initParticles();
+            });
+
+            function initParticles() {
+                particles = [];
+                const count = Math.floor((canvas.width * canvas.height) / 3000);
+                for (let i = 0; i < count; i++) {
+                    particles.push({
+                        x: Math.random() * canvas.width,
+                        y: Math.random() * canvas.height,
+                        vx: (Math.random() - 0.5) * 0.6,
+                        vy: (Math.random() - 0.5) * 0.6,
+                        size: Math.random() * 2.5 + 0.8,
+                        alpha: Math.random() * 0.5 + 0.3,
+                        color: Math.random() < 0.15 ? '#e74c3c' : '#2980b9',
+                        pulse: Math.random() * Math.PI * 2,
+                    });
+                }
+            }
+            initParticles();
+
+            function animate() {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                // Draw grid
+                ctx.strokeStyle = 'rgba(30,30,45,0.5)';
+                ctx.lineWidth = 0.5;
+                const gridSize = 30;
+                for (let x = 0; x < canvas.width; x += gridSize) {
+                    ctx.beginPath();
+                    ctx.moveTo(x, 0);
+                    ctx.lineTo(x, canvas.height);
+                    ctx.stroke();
+                }
+                for (let y = 0; y < canvas.height; y += gridSize) {
+                    ctx.beginPath();
+                    ctx.moveTo(0, y);
+                    ctx.lineTo(canvas.width, y);
+                    ctx.stroke();
+                }
+                // Draw particles
+                particles.forEach(p => {
+                    p.x += p.vx;
+                    p.y += p.vy;
+                    if (p.x < 0) p.x = canvas.width;
+                    if (p.x > canvas.width) p.x = 0;
+                    if (p.y < 0) p.y = canvas.height;
+                    if (p.y > canvas.height) p.y = 0;
+                    p.pulse += 0.03;
+                    const alphaMod = p.alpha + Math.sin(p.pulse) * 0.2;
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                    ctx.fillStyle = p.color.replace(')', `, ${Math.max(0.1, alphaMod)})`).replace(
+                        'rgb',
+                        'rgba');
+                    if (p.color === '#e74c3c') {
+                        ctx.fillStyle = `rgba(231,76,60,${Math.max(0.1, alphaMod)})`;
+                    } else {
+                        ctx.fillStyle = `rgba(41,128,185,${Math.max(0.1, alphaMod)})`;
+                    }
+                    ctx.fill();
+                    // Glow
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, p.size * 2.5, 0, Math.PI * 2);
+                    const glowAlpha = Math.max(0.02, alphaMod * 0.25);
+                    if (p.color === '#e74c3c') {
+                        ctx.fillStyle = `rgba(231,76,60,${glowAlpha})`;
+                    } else {
+                        ctx.fillStyle = `rgba(41,128,185,${glowAlpha})`;
+                    }
+                    ctx.fill();
+                });
+                // Draw connections
+                particles.forEach((p, i) => {
+                    particles.slice(i + 1).forEach(p2 => {
+                        const dist = Math.hypot(p.x - p2.x, p.y - p2.y);
+                        if (dist < 80) {
+                            ctx.strokeStyle =
+                                `rgba(100,120,140,${Math.max(0.03, (1 - dist/80) * 0.25)})`;
+                            ctx.lineWidth = 0.4;
+                            ctx.beginPath();
+                            ctx.moveTo(p.x, p.y);
+                            ctx.lineTo(p2.x, p2.y);
+                            ctx.stroke();
+                        }
+                    });
+                });
+                requestAnimationFrame(animate);
+            }
+            animate();
+        })();
+
+        // --- CANVAS: TACTICAL RADAR ---
+        (function() {
+            const canvas = document.getElementById('radarCanvas');
+            const container = document.getElementById('radar-canvas-container');
+            const ctx = canvas.getContext('2d');
+            let sweepAngle = 0;
+            let blips = [];
+
+            function resize() {
+                canvas.width = container.clientWidth;
+                canvas.height = container.clientHeight;
+            }
+            resize();
+            window.addEventListener('resize', () => {
+                resize();
+                initBlips();
+            });
+
+            function initBlips() {
+                blips = [];
+                const cx = canvas.width / 2;
+                const cy = canvas.height / 2;
+                const maxR = Math.min(cx, cy) * 0.85;
+                for (let i = 0; i < 18; i++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const dist = Math.random() * maxR;
+                    blips.push({
+                        angle,
+                        dist,
+                        size: Math.random() * 3 + 1.2,
+                        alpha: Math.random() * 0.7 + 0.3,
+                        blinking: Math.random() < 0.3,
+                        blinkPhase: Math.random() * Math.PI * 2,
+                    });
+                }
+            }
+            initBlips();
+
+            function animate() {
+                const cx = canvas.width / 2;
+                const cy = canvas.height / 2;
+                const maxR = Math.min(cx, cy) * 0.85;
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                // Background circles
+                for (let r = maxR * 0.25; r <= maxR; r += maxR * 0.25) {
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+                    ctx.strokeStyle = 'rgba(30,40,50,0.5)';
+                    ctx.lineWidth = 0.6;
+                    ctx.stroke();
+                }
+                // Crosshairs
+                ctx.strokeStyle = 'rgba(30,40,50,0.3)';
+                ctx.lineWidth = 0.4;
+                ctx.beginPath();
+                ctx.moveTo(cx - maxR, cy);
+                ctx.lineTo(cx + maxR, cy);
+                ctx.moveTo(cx, cy - maxR);
+                ctx.lineTo(cx, cy + maxR);
+                ctx.stroke();
+                // Sweep
+                sweepAngle += 0.025;
+                if (sweepAngle > Math.PI * 2) sweepAngle -= Math.PI * 2;
+                ctx.beginPath();
+                ctx.moveTo(cx, cy);
+                ctx.arc(cx, cy, maxR, sweepAngle - 0.35, sweepAngle);
+                ctx.closePath();
+                const sweepGrad = ctx.createRadialGradient(cx, cy, maxR * 0.1, cx, cy, maxR);
+                sweepGrad.addColorStop(0, 'rgba(41,180,120,0.35)');
+                sweepGrad.addColorStop(1, 'rgba(41,180,120,0.01)');
+                ctx.fillStyle = sweepGrad;
+                ctx.fill();
+                // Blips
+                blips.forEach(b => {
+                    const bx = cx + Math.cos(b.angle) * b.dist;
+                    const by = cy + Math.sin(b.angle) * b.dist;
+                    b.blinkPhase += 0.04;
+                    let alpha = b.alpha;
+                    if (b.blinking) alpha *= 0.4 + 0.6 * Math.abs(Math.sin(b.blinkPhase));
+                    // Check if in sweep
+                    let angleDiff = sweepAngle - b.angle;
+                    if (angleDiff < 0) angleDiff += Math.PI * 2;
+                    if (angleDiff < 0.4 && angleDiff > 0) alpha = Math.min(1, alpha * 3);
+                    ctx.beginPath();
+                    ctx.arc(bx, by, b.size, 0, Math.PI * 2);
+                    ctx.fillStyle = `rgba(78,203,113,${alpha})`;
+                    ctx.fill();
+                    ctx.beginPath();
+                    ctx.arc(bx, by, b.size * 3, 0, Math.PI * 2);
+                    ctx.fillStyle = `rgba(78,203,113,${alpha * 0.3})`;
+                    ctx.fill();
+                });
+                requestAnimationFrame(animate);
+            }
+            animate();
+        })();
+
+        // --- CANVAS: TELEMETRY CHART ---
+        (function() {
+            const canvas = document.getElementById('telemetryCanvas');
+            const container = document.getElementById('telemetry-canvas-container');
+            const ctx = canvas.getContext('2d');
+            let dataPoints = [];
+
+            function resize() {
+                canvas.width = container.clientWidth;
+                canvas.height = container.clientHeight;
+                dataPoints = [];
+                for (let i = 0; i < 80; i++) {
+                    dataPoints.push(Math.random() * 40 + 30);
+                }
+            }
+            resize();
+            window.addEventListener('resize', resize);
+
+            function animate() {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                const w = canvas.width;
+                const h = canvas.height;
+                const padding = { top: 20, right: 15, bottom: 25, left: 40 };
+                const plotW = w - padding.left - padding.right;
+                const plotH = h - padding.top - padding.bottom;
+                // Background grid
+                ctx.strokeStyle = 'rgba(30,35,45,0.4)';
+                ctx.lineWidth = 0.4;
+                for (let i = 0; i <= 4; i++) {
+                    const y = padding.top + (plotH / 4) * i;
+                    ctx.beginPath();
+                    ctx.moveTo(padding.left, y);
+                    ctx.lineTo(w - padding.right, y);
+                    ctx.stroke();
+                }
+                // Push new data
+                dataPoints.push(Math.random() * 35 + 28 + Math.sin(Date.now() / 3000) * 12);
+                if (dataPoints.length > 120) dataPoints.shift();
+                // Draw line
+                const stepX = plotW / (dataPoints.length - 1);
+                ctx.beginPath();
+                dataPoints.forEach((val, i) => {
+                    const x = padding.left + i * stepX;
+                    const y = padding.top + plotH - (val / 100) * plotH;
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                });
+                ctx.strokeStyle = 'rgba(41,128,185,0.8)';
+                ctx.lineWidth = 1.8;
+                ctx.shadowColor = 'rgba(41,128,185,0.5)';
+                ctx.shadowBlur = 8;
+                ctx.stroke();
+                ctx.shadowBlur = 0;
+                // Fill
+                ctx.lineTo(padding.left + (dataPoints.length - 1) * stepX, padding.top + plotH);
+                ctx.lineTo(padding.left, padding.top + plotH);
+                ctx.closePath();
+                const fillGrad = ctx.createLinearGradient(0, padding.top, 0, padding.top + plotH);
+                fillGrad.addColorStop(0, 'rgba(41,128,185,0.2)');
+                fillGrad.addColorStop(1, 'rgba(41,128,185,0.01)');
+                ctx.fillStyle = fillGrad;
+                ctx.fill();
+                // Labels
+                ctx.fillStyle = '#5a5a70';
+                ctx.font = '9px monospace';
+                ctx.fillText('100%', padding.left - 32, padding.top + 4);
+                ctx.fillText('50%', padding.left - 32, padding.top + plotH / 2 + 3);
+                ctx.fillText('0%', padding.left - 20, padding.top + plotH + 4);
+                ctx.fillText('CPU/MEM Telemetry (simulated)', padding.left, padding.top - 6);
+                requestAnimationFrame(animate);
+            }
+            animate();
+        })();
+
+        // --- KEYBOARD SHORTCUTS ---
+        document.addEventListener('keydown', function(e) {
+            if (e.ctrlKey && e.key === 'k') {
+                e.preventDefault();
+                terminalInput.focus();
+                terminalInput.value = '';
+            }
+            if (e.ctrlKey && e.key === 'r') {
+                e.preventDefault();
+                refreshTelemetry();
+            }
+            if (e.key === 'Escape') {
+                terminalInput.blur();
+            }
+        });
+
+        // --- INITIAL FOCUS ---
+        setTimeout(() => {
+            document.getElementById('terminal-input').focus();
+        }, 2500);
+
+        console.log(`
+        ╔══════════════════════════════════════════════════╗
+        ║  PEGASUS ZERO-DAY RESEARCH LAB — v3.7          ║
+        ║  CLASSIFIED — EDUCATIONAL SIMULATION ONLY      ║
+        ║  All telemetry: DUMMY DATA                     ║
+        ║  No real exploits, malware, or spyware         ║
+        ║  Built by: SPY-E & 123Tool                     ║
+        ║  Purpose: Cybersecurity UI/UX Research         ║
+        ╚══════════════════════════════════════════════════╝
+        `);
+    </script>
+</body>
+  </html>
